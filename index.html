@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>A Birthday Surprise</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0b0620;
+  }
+  #bg-canvas, #fw-canvas {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 0;
+  }
+  #fw-canvas { z-index: 1; pointer-events: none; display: none; }
+
+  .stage {
+    position: relative;
+    z-index: 2;
+    height: 100vh;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+    color: #fff;
+  }
+  .stage.active { display: flex; }
+  .stage.fade-out { animation: fadeOut 0.6s ease forwards; }
+  .stage.fade-in { animation: fadeIn 0.8s ease forwards; }
+  @keyframes fadeOut { to { opacity: 0; transform: scale(0.96); } }
+  @keyframes fadeIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+
+  h1 {
+    font-size: 1.7em;
+    background: linear-gradient(90deg, #ff8fc7, #a78bfa, #ffd166);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    margin-bottom: 10px;
+  }
+  h2 {
+    font-size: 1.2em;
+    color: #e6defc;
+    margin-bottom: 14px;
+  }
+  p.sub {
+    color: #cfc8ea;
+    max-width: 380px;
+    line-height: 1.5;
+    margin-bottom: 26px;
+  }
+  .step-label {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.75em;
+    letter-spacing: 2px;
+    color: #9a91c2;
+    z-index: 3;
+  }
+
+  button.action {
+    background: linear-gradient(135deg, #ff6fa5, #7b5cff);
+    color: white;
+    border: none;
+    padding: 15px 34px;
+    font-size: 1em;
+    border-radius: 50px;
+    cursor: pointer;
+    box-shadow: 0 8px 25px rgba(123,92,255,0.5);
+    transition: transform 0.2s ease, opacity 0.3s ease;
+  }
+  button.action:hover { transform: scale(1.06); }
+  button.action:active { transform: scale(0.96); }
+  button.action.hidden-btn { opacity: 0; pointer-events: none; }
+  button.action.shown-btn { opacity: 1; pointer-events: auto; margin-top: 20px; }
+
+  /* Music toggle */
+  #music-toggle {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 5;
+    background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.25);
+    color: #fff;
+    border-radius: 50%;
+    width: 42px;
+    height: 42px;
+    font-size: 1.1em;
+    cursor: pointer;
+    display: none;
+  }
+
+  /* ---- Scratch-off (stage 2) ---- */
+  .scratch-wrap {
+    position: relative;
+    width: min(340px, 85vw);
+    height: 180px;
+    border-radius: 16px;
+    overflow: hidden;
+    margin-bottom: 8px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+  }
+  #memory1-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: linear-gradient(135deg, #241548, #3d2170);
+    color: #f3ecff;
+    font-size: 0.98em;
+    line-height: 1.5;
+  }
+  #scratch-canvas {
+    position: absolute;
+    inset: 0;
+    cursor: grab;
+    touch-action: none;
+  }
+  .scratch-hint { font-size: 0.8em; color: #9a91c2; margin-bottom: 20px; }
+
+  /* ---- Quiz (stage 3) ---- */
+  .quiz-options {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(320px, 85vw);
+    margin-bottom: 14px;
+  }
+  .quiz-opt {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.25);
+    color: #fff;
+    padding: 12px 16px;
+    border-radius: 12px;
+    cursor: pointer;
+    font-size: 0.95em;
+    transition: background 0.2s ease, transform 0.15s ease;
+  }
+  .quiz-opt:hover { background: rgba(255,255,255,0.16); }
+  .quiz-opt.correct { background: rgba(6,214,160,0.35); border-color: #06d6a0; }
+  .quiz-opt.wrong { background: rgba(255,111,165,0.25); border-color: #ff6fa5; }
+  #memory2-text {
+    max-width: 380px;
+    color: #f3ecff;
+    line-height: 1.6;
+    margin: 6px 0 18px;
+    display: none;
+  }
+
+  /* ---- Gift box drag (stage 4) ---- */
+  .box-wrap {
+    position: relative;
+    width: 220px;
+    height: 200px;
+    margin-bottom: 10px;
+    user-select: none;
+  }
+  .box-base {
+    position: absolute;
+    bottom: 0;
+    left: 10px;
+    width: 200px;
+    height: 120px;
+    background: linear-gradient(135deg, #ff6fa5, #c94f8f);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 6px rgba(255,255,255,0.15);
+  }
+  .box-base::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 20px;
+    transform: translateX(-50%);
+    background: #ffd166;
+  }
+  .box-lid {
+    position: absolute;
+    top: 40px;
+    left: 0;
+    width: 220px;
+    height: 40px;
+    background: linear-gradient(135deg, #a78bfa, #7b5cff);
+    border-radius: 8px;
+    cursor: grab;
+    box-shadow: 0 6px 14px rgba(0,0,0,0.3);
+    transition: top 0.4s ease, opacity 0.4s ease;
+    touch-action: none;
+  }
+  .box-lid::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -18px;
+    transform: translateX(-50%);
+    width: 26px;
+    height: 26px;
+    background: #ffd166;
+    border-radius: 6px;
+  }
+  .box-lid.opened { top: -120px; opacity: 0; pointer-events: none; }
+  .drag-hint { font-size: 0.8em; color: #9a91c2; margin-top: 8px; margin-bottom: 20px; }
+  #memory3-text {
+    max-width: 380px;
+    color: #f3ecff;
+    line-height: 1.6;
+    display: none;
+    margin-bottom: 6px;
+  }
+
+  /* ---- Candles (stage 5) ---- */
+  #cake-wrap {
+    position: relative;
+    font-size: 5em;
+    margin-bottom: 16px;
+    user-select: none;
+  }
+  .candle {
+    display: inline-block;
+    cursor: pointer;
+    font-size: 0.4em;
+    position: relative;
+    top: -0.6em;
+    margin: 0 2px;
+    transition: transform 0.3s ease, opacity 0.3s ease, filter 0.3s ease;
+  }
+  .candle.out { opacity: 0.3; transform: scale(0.85) translateY(4px); cursor: default; filter: grayscale(1); }
+  #progress-label { color: #cfc8ea; margin-top: 6px; font-size: 0.95em; }
+
+  /* ---- Reveal (stage 6) ---- */
+  #photo {
+    display: none;
+    max-width: 300px;
+    width: 80%;
+    border-radius: 16px;
+    margin: 16px 0;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+  #msgBody {
+    max-width: 420px;
+    line-height: 1.7;
+    font-size: 1.05em;
+    color: #f1ecff;
+  }
+  .emoji-lg { font-size: 2.4em; margin-bottom: 6px; }
+  .hint { margin-top: 20px; font-size: 0.82em; color: #9a91c2; }
+
+  /* ---- Bottom slide navigation ---- */
+  #nav-bar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 18px;
+    z-index: 6;
+    background: linear-gradient(to top, rgba(11,6,32,0.85), rgba(11,6,32,0));
+    pointer-events: none;
+  }
+  #nav-bar button {
+    pointer-events: auto;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.28);
+    color: #fff;
+    padding: 10px 18px;
+    border-radius: 30px;
+    font-size: 0.9em;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+    transition: opacity 0.2s ease, transform 0.15s ease;
+  }
+  #nav-bar button:active { transform: scale(0.95); }
+  #nav-bar button:disabled { opacity: 0.25; pointer-events: none; }
+  #nav-dots {
+    display: flex;
+    gap: 6px;
+    pointer-events: none;
+  }
+  #nav-dots span {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.25);
+    transition: background 0.3s ease, transform 0.3s ease;
+  }
+  #nav-dots span.on {
+    background: linear-gradient(135deg, #ff8fc7, #a78bfa);
+    transform: scale(1.3);
+  }
+
+  /* ---- Mobile tweaks ---- */
+  @media (max-width: 420px) {
+    h1 { font-size: 1.4em; }
+    h2 { font-size: 1.05em; }
+    #cake-wrap { font-size: 3.6em; }
+    .scratch-wrap { height: 160px; }
+    .box-wrap { width: 190px; height: 180px; }
+    .box-lid, .box-base { width: 190px; }
+    #nav-bar button { padding: 9px 15px; font-size: 0.85em; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+<canvas id="fw-canvas"></canvas>
+<div class="step-label" id="stepLabel">STEP 1 / 6</div>
+<button id="music-toggle" onclick="toggleMusic()">🔇</button>
+<audio id="bg-music" loop></audio>
+
+<div id="nav-bar" style="display:none;">
+  <button id="nav-back" onclick="prevStage()">← Back</button>
+  <div id="nav-dots">
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+  </div>
+  <button id="nav-next" onclick="nextStage()">Next →</button>
+</div>
+
+<!-- Stage 1: Landing -->
+<div class="stage active" id="stage-1">
+  <div class="emoji-lg">✨</div>
+  <h1 id="landingTitle">A surprise is waiting for you</h1>
+  <p class="sub">Something was made just for you. It'll take a few minutes — a few memories, a few little tasks, and then the surprise.</p>
+  <button class="action" id="beginBtn" onclick="beginExperience()">Begin</button>
+  <div class="hint" id="loadingHint" style="margin-top:14px;">loading your surprise…</div>
+</div>
+
+<!-- Stage 2: Memory 1 - scratch off -->
+<div class="stage" id="stage-2">
+  <h1>A memory worth scratching for</h1>
+  <h2 id="mem1Prompt">Scratch the card to reveal it</h2>
+  <div class="scratch-wrap">
+    <div id="memory1-text">Loading memory...</div>
+    <canvas id="scratch-canvas"></canvas>
+  </div>
+  <div class="scratch-hint">🖱️ click &amp; drag or swipe to scratch it off</div>
+  <button class="action hidden-btn" id="btn-stage2-next" onclick="goTo('stage-3')">Next</button>
+</div>
+
+<!-- Stage 3: Memory 2 - mini quiz -->
+<div class="stage" id="stage-3">
+  <h1>Quick — do you know them?</h1>
+  <h2 id="quizQuestion">Loading question...</h2>
+  <div class="quiz-options" id="quizOptions"></div>
+  <p id="memory2-text"></p>
+  <button class="action hidden-btn" id="btn-stage3-next" onclick="goTo('stage-4')">Next</button>
+</div>
+
+<!-- Stage 4: Memory 3 - drag gift box open -->
+<div class="stage" id="stage-4">
+  <h1>One more memory, wrapped up</h1>
+  <h2>Drag the lid off the box</h2>
+  <div class="box-wrap" id="boxWrap">
+    <div class="box-base"></div>
+    <div class="box-lid" id="boxLid"></div>
+  </div>
+  <div class="drag-hint">👆 press and drag the lid upward</div>
+  <p id="memory3-text"></p>
+  <button class="action hidden-btn" id="btn-stage4-next" onclick="goTo('stage-5')">Next</button>
+</div>
+
+<!-- Stage 5: Candles -->
+<div class="stage" id="stage-5">
+  <h1>Make a wish...</h1>
+  <p class="sub">Tap each candle to blow it out.</p>
+  <div id="cake-wrap"></div>
+  <div id="progress-label">0 / 5 candles out</div>
+</div>
+
+<!-- Stage 6: Reveal -->
+<div class="stage" id="stage-6">
+  <div class="emoji-lg">🎉🎂</div>
+  <h1 id="msgTitle">Happy Birthday!</h1>
+  <img id="photo" src="" alt="">
+  <p id="msgBody">
+    Wishing you a day filled with laughter, love, and everything that makes you smile.
+    May this new year bring you closer to all your dreams, and be full of moments worth remembering.
+  </p>
+  <div class="hint">🎆 made with a little extra effort, just for you</div>
+</div>
+
+<script>
+/* =========================================================
+   URL customization
+   Example link:
+   ?name=Sara
+   &mem1=The time we got lost driving to the coast and laughed the whole way
+   &mem2=We once stayed up all night talking about nothing and everything
+   &mem3=You showed up at my door with soup when I was sick, no questions asked
+   &qz=What's their go-to comfort food?
+   &qa1=Jollof rice&qa2=Pizza&qa3=Suya&qcorrect=1
+   &msg=Custom final birthday message
+   &photo=https://example.com/pic.jpg
+   &music=https://example.com/song.mp3
+
+   ---------------------------------------------------------
+   NEW: everything above can instead come from a single
+   "birthday-data.db" SQLite file sitting next to this HTML
+   file (built with build_db.py). If that file is present,
+   its values win over URL params. If a field is missing from
+   both, the hardcoded defaults below are used.
+   ========================================================= */
+const params = new URLSearchParams(window.location.search);
+
+const DEFAULTS = {
+  mem1: "There's a moment that's stuck with me — one of those small, ordinary days that turned out to mean a lot. It's one of my favorite memories of you.",
+  mem2: "Another one — the kind of memory that still makes me smile randomly during the day.",
+  mem3: "And one more — a reminder of just how much you've meant, quietly, over the years.",
+  qz: "How well do people really know you? Let's find out.",
+  qa1: "Option A",
+  qa2: "Option B",
+  qa3: "Option C",
+  qcorrect: "1",
+  msg: document.getElementById('msgBody').textContent.trim()
+};
+
+let name, mem1, mem2, mem3, quizQ, qa1, qa2, qa3, qcorrect, customMsg, photoUrl, musicUrl;
+
+function applyContent(dbContent, dbAssets) {
+  const get = (key) => dbContent[key] || params.get(key) || DEFAULTS[key] || null;
+
+  name = get('name');
+  mem1 = get('mem1');
+  mem2 = get('mem2');
+  mem3 = get('mem3');
+  quizQ = get('qz');
+  qa1 = get('qa1');
+  qa2 = get('qa2');
+  qa3 = get('qa3');
+  qcorrect = parseInt(get('qcorrect'), 10);
+  customMsg = get('msg');
+  photoUrl = dbAssets.photo || params.get('photo');
+  musicUrl = dbAssets.music || params.get('music');
+
+  if (name) {
+    document.getElementById('landingTitle').textContent = `${name}, a surprise is waiting for you`;
+    document.getElementById('msgTitle').textContent = `Happy Birthday, ${name}!`;
+  }
+  document.getElementById('memory1-text').textContent = mem1;
+  document.getElementById('memory2-text').textContent = mem2;
+  document.getElementById('memory3-text').textContent = mem3;
+  if (customMsg) document.getElementById('msgBody').textContent = customMsg;
+  if (photoUrl) {
+    const img = document.getElementById('photo');
+    img.src = photoUrl;
+    img.style.display = 'block';
+  }
+
+  /* Quiz setup */
+  document.getElementById('quizQuestion').textContent = quizQ;
+  const quizOptsWrap = document.getElementById('quizOptions');
+  quizOptsWrap.innerHTML = '';
+  [qa1, qa2, qa3].forEach((text, idx) => {
+    const btn = document.createElement('div');
+    btn.className = 'quiz-opt';
+    btn.textContent = text;
+    btn.onclick = () => answerQuiz(idx + 1, btn);
+    quizOptsWrap.appendChild(btn);
+  });
+
+  /* Music */
+  if (musicUrl) {
+    musicEl.src = musicUrl;
+    musicBtn.style.display = 'block';
+  }
+
+  contentReady = true;
+  const hint = document.getElementById('loadingHint');
+  if (hint) hint.style.display = 'none';
+}
+
+function answerQuiz(idx, el) {
+  document.querySelectorAll('.quiz-opt').forEach(o => o.style.pointerEvents = 'none');
+  if (idx === qcorrect) {
+    el.classList.add('correct');
+  } else {
+    el.classList.add('wrong');
+    document.querySelectorAll('.quiz-opt')[qcorrect - 1].classList.add('correct');
+  }
+  document.getElementById('memory2-text').style.display = 'block';
+  document.getElementById('btn-stage3-next').classList.replace('hidden-btn', 'shown-btn');
+}
+
+/* ---------- Load birthday-data.db (sql.js), fall back gracefully ---------- */
+let contentReady = false;
+async function loadDatabase() {
+  try {
+    const SQL = await initSqlJs({
+      locateFile: f => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${f}`
+    });
+    const buf = await fetch('birthday-data.db').then(r => {
+      if (!r.ok) throw new Error('birthday-data.db not found');
+      return r.arrayBuffer();
+    });
+    const db = new SQL.Database(new Uint8Array(buf));
+
+    const dbContent = {};
+    const contentRes = db.exec("SELECT key, value FROM content");
+    if (contentRes[0]) contentRes[0].values.forEach(([k, v]) => dbContent[k] = v);
+
+    const dbAssets = {};
+    const assetsRes = db.exec("SELECT key, mime_type, data FROM assets");
+    if (assetsRes[0]) {
+      assetsRes[0].values.forEach(([k, mime, data]) => {
+        const blob = new Blob([new Uint8Array(data)], { type: mime });
+        dbAssets[k] = URL.createObjectURL(blob);
+      });
+    }
+    applyContent(dbContent, dbAssets);
+  } catch (err) {
+    console.warn('No birthday-data.db loaded, using URL params / defaults instead:', err.message);
+    applyContent({}, {});
+  }
+}
+const stepLabels = ['STEP 1 / 6','STEP 2 / 6','STEP 3 / 6','STEP 4 / 6','STEP 5 / 6','STEP 6 / 6'];
+const musicEl = document.getElementById('bg-music');
+const musicBtn = document.getElementById('music-toggle');
+let musicOn = false;
+function toggleMusic() {
+  if (!musicUrl) return;
+  musicOn = !musicOn;
+  if (musicOn) { musicEl.play().catch(()=>{}); musicBtn.textContent = '🔊'; }
+  else { musicEl.pause(); musicBtn.textContent = '🔇'; }
+}
+function beginExperience() {
+  if (!contentReady) return; // guard against clicking before the .db file finishes loading
+  if (musicUrl) {
+    musicEl.play().then(() => { musicOn = true; musicBtn.textContent = '🔊'; }).catch(() => {});
+  }
+  goTo('stage-2');
+  initScratch();
+}
+loadDatabase();
+
+
+/* Stage navigation */
+let stageIndex = 0;
+let navigating = false;
+const stageOrder = ['stage-1','stage-2','stage-3','stage-4','stage-5','stage-6'];
+const navBar = document.getElementById('nav-bar');
+const navBack = document.getElementById('nav-back');
+const navNext = document.getElementById('nav-next');
+const navDots = document.querySelectorAll('#nav-dots span');
+
+function goTo(id) {
+  if (navigating) return;
+  navigating = true;
+  const current = document.querySelector('.stage.active');
+  const next = document.getElementById(id);
+  current.classList.add('fade-out');
+  setTimeout(() => {
+    current.classList.remove('active', 'fade-out');
+    next.classList.add('active', 'fade-in');
+    setTimeout(() => next.classList.remove('fade-in'), 800);
+    stageIndex = stageOrder.indexOf(id);
+    document.getElementById('stepLabel').textContent = stepLabels[stageIndex];
+    updateNavBar();
+    if (id === 'stage-5') initCandles();
+    if (id === 'stage-6') startReveal();
+    navigating = false;
+  }, 550);
+}
+
+function updateNavBar() {
+  navDots.forEach((d, i) => d.classList.toggle('on', i === stageIndex));
+  if (stageIndex === 0) {
+    navBar.style.display = 'none';
+  } else {
+    navBar.style.display = 'flex';
+    navBack.disabled = false;
+    navNext.disabled = stageIndex === stageOrder.length - 1;
+  }
+}
+function prevStage() {
+  if (stageIndex > 0) goTo(stageOrder[stageIndex - 1]);
+}
+function nextStage() {
+  if (stageIndex < stageOrder.length - 1) goTo(stageOrder[stageIndex + 1]);
+}
+
+/* ---------- Stage 2: Scratch-off ---------- */
+function initScratch() {
+  const canvas = document.getElementById('scratch-canvas');
+  const wrap = canvas.parentElement;
+  const ctx = canvas.getContext('2d');
+  const rect = wrap.getBoundingClientRect();
+  canvas.width = rect.width;
+  canvas.height = rect.height;
+
+  ctx.fillStyle = '#5b4a86';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.font = '16px Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('✨ scratch here ✨', canvas.width / 2, canvas.height / 2);
+  ctx.globalCompositeOperation = 'destination-out';
+
+  let scratching = false;
+  let scratchedPixels = 0;
+  const totalPixels = canvas.width * canvas.height;
+  let checked = false;
+
+  function scratchAt(x, y) {
+    ctx.beginPath();
+    ctx.arc(x, y, 20, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function getPos(e) {
+    const r = canvas.getBoundingClientRect();
+    const cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    const cy = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
+    return { x: cx, y: cy };
+  }
+  function checkDone() {
+    if (checked) return;
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let cleared = 0;
+    for (let i = 3; i < imgData.length; i += 4 * 20) {
+      if (imgData[i] === 0) cleared++;
+    }
+    const ratio = cleared / (imgData.length / (4 * 20));
+    if (ratio > 0.55) {
+      checked = true;
+      canvas.style.transition = 'opacity 0.5s ease';
+      canvas.style.opacity = '0';
+      setTimeout(() => canvas.style.display = 'none', 500);
+      document.getElementById('btn-stage2-next').classList.replace('hidden-btn', 'shown-btn');
+    }
+  }
+  function start(e) { scratching = true; scratchAt(getPos(e).x, getPos(e).y); }
+  function move(e) {
+    if (!scratching) return;
+    e.preventDefault();
+    const p = getPos(e);
+    scratchAt(p.x, p.y);
+    checkDone();
+  }
+  function end() { scratching = false; }
+
+  canvas.addEventListener('mousedown', start);
+  canvas.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', end);
+  canvas.addEventListener('touchstart', start, { passive: true });
+  canvas.addEventListener('touchmove', move, { passive: false });
+  canvas.addEventListener('touchend', end);
+}
+
+/* ---------- Stage 4: Drag gift box ---------- */
+const boxLid = document.getElementById('boxLid');
+let dragging = false, startY = 0, currentTop = 40, opened = false;
+function boxStart(e) {
+  if (opened) return;
+  dragging = true;
+  startY = (e.touches ? e.touches[0].clientY : e.clientY);
+}
+function boxMove(e) {
+  if (!dragging || opened) return;
+  const y = (e.touches ? e.touches[0].clientY : e.clientY);
+  const delta = y - startY;
+  let newTop = 40 + Math.min(0, delta);
+  boxLid.style.top = newTop + 'px';
+  if (delta < -60) {
+    opened = true;
+    boxLid.classList.add('opened');
+    document.getElementById('memory3-text').style.display = 'block';
+    document.getElementById('btn-stage4-next').classList.replace('hidden-btn', 'shown-btn');
+  }
+}
+function boxEnd() {
+  dragging = false;
+  if (!opened) boxLid.style.top = '40px';
+}
+boxLid.addEventListener('mousedown', boxStart);
+window.addEventListener('mousemove', boxMove);
+window.addEventListener('mouseup', boxEnd);
+boxLid.addEventListener('touchstart', boxStart, { passive: true });
+window.addEventListener('touchmove', boxMove, { passive: true });
+window.addEventListener('touchend', boxEnd);
+
+/* ---------- Stage 5: Candles ---------- */
+let candlesOut = 0;
+let candlesInit = false;
+function initCandles() {
+  if (candlesInit) return;
+  candlesInit = true;
+  const wrap = document.getElementById('cake-wrap');
+  wrap.innerHTML = '';
+  for (let i = 0; i < 5; i++) {
+    const span = document.createElement('span');
+    span.className = 'candle';
+    span.textContent = '🕯️';
+    span.onclick = () => blowOut(span);
+    wrap.appendChild(span);
+  }
+  wrap.appendChild(document.createElement('br'));
+  const cake = document.createElement('span');
+  cake.textContent = '🎂';
+  wrap.appendChild(cake);
+}
+function blowOut(span) {
+  if (span.classList.contains('out')) return;
+  span.classList.add('out');
+  candlesOut++;
+  document.getElementById('progress-label').textContent = `${candlesOut} / 5 candles out`;
+  if (candlesOut === 5) {
+    document.getElementById('progress-label').textContent = 'Wish made ✨';
+    setTimeout(() => goTo('stage-6'), 700);
+  }
+}
+
+/* ---------- Background starfield (always running) ---------- */
+const bgCanvas = document.getElementById('bg-canvas');
+const bgCtx = bgCanvas.getContext('2d');
+let stars = [];
+function resizeBg() {
+  bgCanvas.width = window.innerWidth;
+  bgCanvas.height = window.innerHeight;
+  stars = Array.from({length: 120}, () => ({
+    x: Math.random() * bgCanvas.width,
+    y: Math.random() * bgCanvas.height,
+    r: Math.random() * 1.6 + 0.3,
+    speed: Math.random() * 0.3 + 0.05,
+    tw: Math.random() * Math.PI * 2
+  }));
+}
+function drawBg() {
+  bgCtx.fillStyle = '#0b0620';
+  bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+  const grad = bgCtx.createRadialGradient(
+    bgCanvas.width/2, bgCanvas.height/2, 0,
+    bgCanvas.width/2, bgCanvas.height/2, bgCanvas.width*0.8
+  );
+  grad.addColorStop(0, 'rgba(123,92,255,0.18)');
+  grad.addColorStop(1, 'rgba(11,6,32,0)');
+  bgCtx.fillStyle = grad;
+  bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+  stars.forEach(s => {
+    s.tw += 0.02;
+    const alpha = 0.5 + Math.sin(s.tw) * 0.5;
+    bgCtx.beginPath();
+    bgCtx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    bgCtx.fillStyle = `rgba(255,255,255,${alpha})`;
+    bgCtx.fill();
+    s.y -= s.speed;
+    if (s.y < 0) s.y = bgCanvas.height;
+  });
+  requestAnimationFrame(drawBg);
+}
+window.addEventListener('resize', resizeBg);
+resizeBg();
+drawBg();
+
+/* ---------- Fireworks (stage 6 — never stops) ---------- */
+const fwCanvas = document.getElementById('fw-canvas');
+const fwCtx = fwCanvas.getContext('2d');
+let fwParticles = [];
+function resizeFw() {
+  fwCanvas.width = window.innerWidth;
+  fwCanvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeFw);
+resizeFw();
+
+function spawnFirework() {
+  const x = Math.random() * fwCanvas.width * 0.8 + fwCanvas.width * 0.1;
+  const y = Math.random() * fwCanvas.height * 0.4 + fwCanvas.height * 0.1;
+  const colors = ['#ff6fa5', '#a78bfa', '#ffd166', '#06d6a0', '#4cc9f0'];
+  const color = colors[Math.floor(Math.random() * colors.length)];
+  const count = 40;
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count;
+    const speed = Math.random() * 3 + 2;
+    fwParticles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, alpha: 1, color });
+  }
+}
+let fwRunning = false;
+function animateFw() {
+  if (!fwRunning) return;
+  fwCtx.fillStyle = 'rgba(11,6,32,0.15)';
+  fwCtx.fillRect(0, 0, fwCanvas.width, fwCanvas.height);
+  fwParticles.forEach(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.03;
+    p.alpha -= 0.012;
+    fwCtx.globalAlpha = Math.max(p.alpha, 0);
+    fwCtx.beginPath();
+    fwCtx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+    fwCtx.fillStyle = p.color;
+    fwCtx.fill();
+  });
+  fwCtx.globalAlpha = 1;
+  fwParticles = fwParticles.filter(p => p.alpha > 0);
+  requestAnimationFrame(animateFw);
+}
+function startReveal() {
+  fwCanvas.style.display = 'block';
+  fwRunning = true;
+  animateFw();
+  spawnFirework();
+  setInterval(spawnFirework, 1000); // keeps going forever, no clearInterval
+}
+</script>
+
+</body>
+</html>
